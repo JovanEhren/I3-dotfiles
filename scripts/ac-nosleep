@@ -1,0 +1,19 @@
+#!/bin/sh
+# Plugged in  -> never blank/turn off the screen (no idle lock either).
+# On battery  -> blank + lock after 10 minutes (default).
+for pid in $(pgrep -x ac-nosleep); do [ "$pid" != "$$" ] && kill "$pid"; done
+ac=/sys/class/power_supply/ACAD/online
+last=""
+while true; do
+  now=$(cat "$ac" 2>/dev/null || echo 0)
+  if [ "$now" != "$last" ]; then
+    if [ "$now" = "1" ]; then
+      xset s off -dpms
+    else
+      xset s 600 600 +dpms
+      xset dpms 600 600 600
+    fi
+    last=$now
+  fi
+  sleep 5
+done

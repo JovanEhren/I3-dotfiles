@@ -1,0 +1,39 @@
+#!/bin/sh
+# Lock screen: clock, date and an always-visible password ring (i3lock-color).
+# Falls back to plain i3lock if i3lock-color is missing.
+if [ ! -x "$HOME/.local/bin/i3lock-color" ]; then
+    exec i3lock -n -e -f -i "$HOME/.local/share/wallpaper/current.png" -c 1b1b25
+fi
+font="ffffff"; green="9ece6a"; red="db4b4b"
+
+# blurred + darkened copy of the wallpaper so the text is easy to read
+# (made once per wallpaper, cached)
+wp="$HOME/.local/share/wallpaper/current.png"; bg="$HOME/.cache/lock-bg.png"
+# profile picture (~/.face) is drawn as a circle inside the password ring
+face="$HOME/.face"
+if [ ! -f "$bg" ] || [ "$wp" -nt "$bg" ] || { [ -f "$face" ] && [ "$face" -nt "$bg" ]; }; then
+    blur="scale=1920:1080,format=gbrp,gblur=sigma=14,colorchannelmixer=rr=0.72:gg=0.72:bb=0.72,format=rgb24"
+    if [ -f "$face" ]; then
+        ffmpeg -nostdin -loglevel error -y -i "$wp" -i "$face" -filter_complex \
+          "[0:v]$blur[b];[1:v]scale=140:140:force_original_aspect_ratio=increase,crop=140:140,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(hypot(X-69.5,Y-69.5),69.5),alpha(X,Y),0)'[f];[b][f]overlay=890:490,format=rgb24" \
+          -frames:v 1 "$bg.tmp.png" && mv "$bg.tmp.png" "$bg" || rm -f "$bg.tmp.png"
+    fi
+    if [ ! -f "$bg.tmp.png" ] && { [ ! -f "$bg" ] || [ "$wp" -nt "$bg" ]; }; then
+        ffmpeg -nostdin -loglevel error -y -i "$wp" -vf "$blur" -frames:v 1 "$bg.tmp.png" \
+          && mv "$bg.tmp.png" "$bg" || bg="$wp"
+    fi
+fi
+
+exec "$HOME/.local/bin/i3lock-color" -n --force-clock -F -i "$bg" -e --indicator \
+--refresh-rate=1 --pass-media-keys --pass-volume-keys --pass-screen-keys \
+--time-str="%H:%M" --time-size=150 --time-pos="960:290" --time-font="Open Sans:style=Bold" --time-color="$font" \
+--date-str="%A, %d %B" --date-size=36 --date-pos="960:360" --date-font="Open Sans" --date-color="${font}dd" \
+--ind-pos="960:560" --radius=74 --ring-width=4 \
+--inside-color="00000000" --ring-color="ffffffaa" --line-uses-inside --separator-color="00000000" \
+--keyhl-color="00000000" --bshl-color="00000000" \
+--insidever-color="000000aa" --ringver-color="ffffffaa" \
+--insidewrong-color="000000aa" --ringwrong-color="ffffffaa" \
+--greeter-text="Type password to unlock" --greeter-font="Open Sans" --greeter-size=18 --greeter-color="${font}ee" --greeter-pos="960:675" \
+--verif-text="" --wrong-text="" --noinput-text="" --lock-text="" --lockfailed-text="" \
+--layout-color="00000000" --modif-color="${font}cc" --modif-pos="960:715" \
+--pointer=default

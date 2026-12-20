@@ -1,0 +1,11 @@
+#!/bin/sh
+# Start CopyQ (clipboard history). After a reboot (new boot ID) the history is wiped first,
+# so every power-on starts with an empty clipboard history. A plain log out / log in keeps it.
+boot=$(cat /proc/sys/kernel/random/boot_id)
+mark="$HOME/.cache/copyq-boot-id"
+if [ "$(cat "$mark" 2>/dev/null)" != "$boot" ]; then
+    pkill -x copyq; sleep 0.5
+    rm -f "$HOME"/.config/copyq/copyq_tab_*.dat
+    echo "$boot" > "$mark"
+fi
+exec copyq --start-server

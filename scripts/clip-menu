@@ -1,0 +1,41 @@
+#!/bin/bash
+# Win+v clipboard history (rofi front end, CopyQ records in the background).
+#   Enter       copy the entry (paste with Ctrl+v / Ctrl+Shift+v in terminals)
+#   Shift+Del   delete the entry
+#   Alt+Del     clear all history
+
+copyq count >/dev/null 2>&1 || { setsid -f copyq --start-server >/dev/null 2>&1; sleep 1; }
+
+list() {
+  copyq eval -- '
+    var n = Math.min(count(), 200);
+    for (var i = 0; i < n; ++i) {
+      var t = str(read(i)).replace(/\s+/g, " ").trim();
+      if (!t) t = /image/.test(str(read("?", i))) ? "󰋩  [image]" : "[empty]";
+      if (t.length > 90) t = t.slice(0, 90) + "…";
+      print(t + "\n");
+    }'
+}
+
+sel=0
+while :; do
+  items=$(list)
+  if [ -z "$items" ]; then
+    notify-send -t 2000 "Clipboard" "History is empty"
+    exit 0
+  fi
+  idx=$(printf '%s\n' "$items" | rofi -dmenu -i -p "󰅍  Clipboard" -format i -no-custom \
+        -selected-row "$sel" \
+        -mesg "Enter copy   ·   Shift+Del delete   ·   Alt+Del clear all" \
+        -kb-delete-entry "" -kb-custom-1 "Shift+Delete" -kb-custom-2 "Alt+Delete" \
+        -theme "$HOME/.config/rofi/main_without_icons.rasi" \
+        -theme-str 'window { width: 46%; height: 60%; } listview { lines: 10; } entry { placeholder: "Search   ·   Shift+Del delete   ·   Alt+Del clear all"; } element-text { vertical-align: 0.5; }')
+  rc=$?
+  case $rc in
+    0)  [ -n "$idx" ] && copyq select "$idx"; exit 0 ;;
+    10) [ -n "$idx" ] && copyq remove "$idx"; sel=$idx ;;
+    11) copyq eval -- 'while (count() > 0) remove(0)'
+        notify-send -t 2000 "Clipboard" "History cleared"; exit 0 ;;
+    *)  exit 0 ;;
+  esac
+done

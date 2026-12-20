@@ -1,27 +1,39 @@
-# dotfiles: i3
+# i3 config
 
-My i3 window manager config for **Debian 13 (X11)**, set up on an ASUS TUF Gaming A15 (1920×1080).
-
-This repo only holds the i3 config. The bar, menus, compositor and helper scripts it calls live outside it (see [Not included](#not-included)).
+My i3 rice for **Debian 13 (X11)**, set up on an ASUS TUF Gaming A15 (1920×1080): the look (i3, Polybar, rofi, picom, dunst, kitty, GTK/Qt theme, wallpaper) and the shortcuts, with the scripts they run. The colours follow the wallpaper.
 
 ## Layout
 
 ```
-dotfiles/
-└── i3/
-    └── config     → linked to ~/.config/i3/config
+i3-config/
+├── i3/           window manager + all shortcuts
+├── polybar/      top bar
+├── rofi/         launcher and menus
+├── picom/        compositor (rounded corners, animations)
+├── dunst/        notifications
+├── kitty/        terminal
+├── btop/         system monitor theme
+├── fastfetch/
+├── theme/        GTK 3/4, Qt (qt6ct), fonts, KDE colour scheme
+├── scripts/      what the shortcuts run: screenshots, lock, menus, volume…
+├── wallpaper/
+├── icons/        notification icons
+├── install.sh
+└── README.md
 ```
 
 ## Install
 
 ```sh
-git clone https://github.com/<you>/dotfiles.git ~/dotfiles
-mv ~/.config/i3 ~/.config/i3.bak 2>/dev/null   # keep any existing config
-ln -s ~/dotfiles/i3 ~/.config/i3
-i3-msg reload
+git clone https://github.com/JovanEhren/dotfiles.git ~/i3-config
+cd ~/i3-config
+./install.sh -n     # dry run: shows what it would do
+./install.sh
 ```
 
-Because `~/.config/i3` is a link into the repo, any edit to the config shows up in `git status` straight away.
+`install.sh` links the folders and scripts into place, so editing them later shows up in `git status`. Anything already in the way is moved to `~/.cache/dotfiles-backup/<time>/`, so nothing is lost.
+
+Then log out and pick i3 at the login screen.
 
 ## What it does
 
@@ -79,7 +91,7 @@ Because `~/.config/i3` is a link into the repo, any edit to the config shows up 
 | Key | Action |
 |---|---|
 | `Print` / `Ctrl+Print` | Whole screen |
-| `Win+Shift+S` / `Win+S` | Area: the screen freezes and dims, drag a box |
+| `Win+Shift+S` / `Win+Shift+Alt+S` / `Win+S` | Area: the screen freezes and dims, drag a box (Esc cancels) |
 | `Alt+Print` | Focused window |
 | `Win+Alt+S` | Screenshot and recording menu |
 
@@ -96,29 +108,27 @@ Screenshots are saved to `~/Pictures/screenshots` and copied to the clipboard.
 | `Win+Shift+C` | Reload i3 |
 | `Win+Shift+R` | Restart i3 |
 | `Win+Shift+E` | Exit i3 |
-| Media keys | Volume, mic mute, brightness, touchpad toggle |
+| Media keys | Volume, mic mute, brightness, touchpad toggle, screen off |
 
 ## Requirements
 
-Debian packages the config calls:
-
 ```sh
 sudo apt install i3 polybar picom rofi dunst kitty feh xss-lock dex brightnessctl \
-  maim slop xclip jq autotiling copyq power-profiles-daemon mate-polkit
+  maim slop xclip jq autotiling copyq power-profiles-daemon mate-polkit \
+  libnotify-bin x11-utils x11-xserver-utils xinput pulseaudio-utils network-manager \
+  ffmpeg imagemagick bc upower btop fastfetch qt6ct \
+  python3-pil python3-xlib python3-gi gir1.2-gtk-3.0
 ```
 
-## Not included
+**Not in the repo** (get them separately):
 
-The config calls these, but they aren't in this repo:
-
-- **Scripts in `~/.local/bin/`:** `lock`, `shot`, `clip-menu`, `rofi-powermenu`, `rofi-tasks`, `rofi-screenshot`, `wallpaper-pick`, `alt-tab`, `start-dunst`, `copyq-start`, `ac-nosleep`, `drop-cache`, and the volume, brightness and fan helpers
-- **Other configs:** Polybar (`~/.config/polybar/launch.sh`), rofi (`~/.config/rofi/main.rasi`) and picom
-
-Without them, those keybindings and autostart lines do nothing. Everything else works on its own.
+- **Fonts:** JetBrainsMono, Iosevka and RobotoMono Nerd Fonts, plus Feather, in `~/.local/share/fonts` ([nerdfonts.com](https://www.nerdfonts.com/font-downloads)). They're 1.5 GB, too big for git.
+- **[i3lock-color](https://github.com/Raymo111/i3lock-color)** at `~/.local/bin/i3lock-color` for the lock screen. Without it, `lock` falls back to plain i3lock.
 
 ## Hardware-specific bits
 
 Change these for another machine:
+
 
 - **Monitor names** `eDP` and `HDMI-A-0` in the `Win+N` / `Win+M` bindings (find yours with `xrandr`)
 - **ASUS fan and battery scripts** (`asus_fan_listener`, `asus_fan_toggle`, `battery_listener`)

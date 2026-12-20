@@ -1,0 +1,38 @@
+#!/bin/bash
+# niri-style screenshots for i3.   Usage: shot screen | area | window
+#   screen  whole monitor, no pointer
+#   area    screen freezes and dims, drag a box (Esc / right-click cancels)
+#   window  focused window only, without its border
+# Saved to ~/Pictures/screenshots/"Screenshot from <date time>.png" and copied to the clipboard.
+DIR="$HOME/Pictures/screenshots"; mkdir -p "$DIR"
+FILE="$DIR/Screenshot from $(date '+%Y-%m-%d %H-%M-%S').png"
+n=1; while [ -e "$FILE" ]; do FILE="$DIR/Screenshot from $(date '+%Y-%m-%d %H-%M-%S') ($n).png"; n=$((n+1)); done
+
+case "$1" in
+  screen)
+    maim -u "$FILE" || exit 0 ;;
+  window)
+    id=$(i3-msg -t get_tree | jq -r '.. | objects | select(.focused == true) | .window // empty' | head -1)
+    [ -n "$id" ] || exit 0
+    maim -u -i "$id" "$FILE" || exit 0 ;;
+  area)
+    frozen=$(mktemp --suffix=.png); dim=$(mktemp --suffix=.png)
+    maim -u "$frozen" || exit 0
+    # freeze + dim: show a darkened still of the screen, full screen
+    python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").point(lambda v: int(v*0.55)).save(sys.argv[2], compress_level=0)' "$frozen" "$dim"
+    feh -F -x --no-menus --class shot-freeze "$dim" & fp=$!
+    for i in $(seq 40); do xwininfo -root -tree | grep -q shot-freeze && break; sleep 0.025; done
+    sleep 0.05
+    sel=$(slop -b 2 -c 1,1,1,0.9 -f '%x %y %w %h')
+    ok=$?
+    kill "$fp" 2>/dev/null
+    # cut the box out of the original (undimmed) still
+    [ $ok -eq 0 ] && [ -n "$sel" ] && python3 -c 'import sys; from PIL import Image; x,y,w,h=map(int,sys.argv[3:7]); Image.open(sys.argv[1]).crop((x,y,x+w,y+h)).save(sys.argv[2])' "$frozen" "$FILE" $sel
+    rm -f "$frozen" "$dim"
+    [ -s "$FILE" ] || exit 0 ;;
+  *) echo "usage: $0 screen | area | window" >&2; exit 1 ;;
+esac
+
+[ -s "$FILE" ] || exit 0
+xclip -selection clipboard -t image/png -i "$FILE"
+notify-send -i "$FILE" "Screenshot saved" "$(basename "$FILE")"

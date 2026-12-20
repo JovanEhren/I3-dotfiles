@@ -1,0 +1,49 @@
+#!/bin/bash
+# Pick a profile picture (shown on the lock screen) from ~/Pictures/avatars.
+# Grid pictures are already cropped and apply straight away; "Choose a picture…" opens the crop window.
+dir="$HOME/Pictures/avatars"
+thumbs="$HOME/.cache/avatar-thumbs"
+mkdir -p "$dir" "$thumbs"
+
+# round thumbnails, cached by file name + modification time
+thumb() { printf '%s/%s.png' "$thumbs" "$(printf '%s' "$1$(stat -c %Y "$1")" | md5sum | cut -c1-16)"; }
+
+while :; do
+  mapfile -d '' files < <(find "$dir" -maxdepth 1 -type f \
+    \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.svg' \) -print0 | sort -z -f)
+  [ ${#files[@]} -eq 0 ] && exec "$HOME/.local/bin/avatar-crop"
+
+  for f in "${files[@]}"; do
+    t=$(thumb "$f")
+    [ -f "$t" ] || ffmpeg -nostdin -loglevel error -y -i "$f" -vf \
+      "scale=200:200:force_original_aspect_ratio=increase,crop=200:200,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(hypot(X-99.5,Y-99.5),99.5),alpha(X,Y),0)'" \
+      -frames:v 1 "$t"
+  done
+
+  rows=$(( (${#files[@]} + 5) / 5 )); [ $rows -gt 3 ] && rows=3
+  i=$( { for f in "${files[@]}"; do
+           name=$(basename "$f"); printf '%s\0icon\x1f%s\n' "${name%.*}" "$(thumb "$f")"
+         done; printf '%s\0icon\x1f%s\n' "Choose a picture…" "document-open"; } |
+       rofi -dmenu -i -p "Profile picture" -no-custom -format i -show-icons \
+         -kb-delete-entry "" -kb-custom-1 "Shift+Delete" \
+         -theme "$HOME/.config/rofi/main.rasi" -theme-str "
+           window { width: 1000px; height: $(( 110 + rows * 200 ))px; }
+           listview { columns: 5; lines: $rows; spacing: 10px; }
+           element { orientation: vertical; padding: 8px; }
+           element-icon { size: 140px; }
+           element-text { horizontal-align: 0.5; }
+           entry { placeholder: \"Search   ·   Shift+Del delete picture\"; }")
+  rc=$?
+  [ -z "$i" ] && exit 0
+
+  if [ $rc -eq 10 ]; then                  # Shift+Del: move the picture to the Trash, show the menu again
+    [ "$i" -lt "${#files[@]}" ] || continue
+    f="${files[$i]}"
+    rm -f "$(thumb "$f")"
+    gio trash "$f" && notify-send -t 2000 "Profile picture" "Deleted $(basename "$f") (moved to Trash)"
+    continue
+  fi
+
+  [ "$i" -ge "${#files[@]}" ] && exec "$HOME/.local/bin/avatar-crop"
+  exec "$HOME/.local/bin/avatar-crop" --apply "${files[$i]}"
+done

@@ -1,0 +1,60 @@
+#!/bin/sh
+
+# rofi theme
+theme="$HOME/.config/rofi/main_without_icons.rasi"
+
+get_options() {
+  echo "  Selected area screenshot"
+  echo "  Full screen screenshot"
+  echo "  Selected area video"
+  echo "  Full screen video"
+  echo "  Record audio (microphone)"
+  echo "  Record audio (desktop)"
+  echo "  Selected area video with audio (microphone)"
+  echo "  Full screen video with audio (microphone)"
+  echo "  Stop Recording"
+}
+
+main() {
+
+  # get choice from rofi
+  choice=$( (get_options) | rofi -dmenu -i -fuzzy -p "" -theme "$theme")
+
+  # run the selected command
+  case $choice in
+  '  Selected area screenshot')
+    "$HOME/.local/bin/screenshot" -sa
+    ;;
+  '  Full screen screenshot')
+    "$HOME/.local/bin/screenshot" -sf
+    ;;
+  '  Selected area video')
+    "$HOME/.local/bin/screenshot" -va
+    ;;
+  '  Full screen video')
+    "$HOME/.local/bin/screenshot" -vf
+    ;;
+  '  Record audio (microphone)')
+    "$HOME/.local/bin/screenshot" -am
+    ;;
+  '  Record audio (desktop)')
+    "$HOME/.local/bin/screenshot" -ad
+    ;;
+  '  Selected area video with audio (microphone)')
+    "$HOME/.local/bin/screenshot" -vaam
+    ;;
+  '  Full screen video with audio (microphone)')
+    "$HOME/.local/bin/screenshot" -vfam
+    ;;
+  '  Stop Recording')
+    "$HOME/.local/bin/screenshot" -s
+    ;;
+  esac
+
+  # done
+  set -e
+}
+
+main &
+
+exit 0

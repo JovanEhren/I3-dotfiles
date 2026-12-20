@@ -1,0 +1,9 @@
+#!/bin/sh
+# Win+r: free the RAM file cache (asks for your password), shows RAM before/after.
+before=$(free -m | awk '/^Mem/{print $6}')
+echo "Freeing RAM cache (buff/cache: ${before} MB)…"
+sync && echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null || { echo "Cancelled."; sleep 1.5; exit 1; }
+after=$(free -m | awk '/^Mem/{print $6}')
+echo "Done: buff/cache ${before} MB → ${after} MB"
+notify-send -t 3000 "RAM cache cleared" "${before} MB → ${after} MB"
+sleep 1.5

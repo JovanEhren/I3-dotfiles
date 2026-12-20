@@ -1,0 +1,6 @@
+WP_C1='#e6e6e6'
+WP_C2='#bdbdbd'
+WP_C3='#a8a8a8'
+WP_C4='#d0d0d0'
+WP_TEXT='#e6e6e6'
+WP_DIM='#9e9e9e'

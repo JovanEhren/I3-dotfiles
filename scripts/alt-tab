@@ -1,0 +1,15 @@
+#!/bin/bash
+# Alt+Tab / Alt+Shift+Tab: cycle through all windows on the current workspace
+# (works with nested spiral layouts, includes floating windows).
+dir=${1:-next}
+mapfile -t wins < <(i3-msg -t get_tree | jq -r '
+  [recurse(.nodes[]?, .floating_nodes[]?) | select(.type == "workspace")
+   | select([recurse(.nodes[]?, .floating_nodes[]?) | .focused] | any)][0]
+  | [recurse(.nodes[]?, .floating_nodes[]?) | select(.window != null)]
+  | .[] | "\(.id) \(.focused)"')
+n=${#wins[@]}
+[ "$n" -lt 2 ] && exit 0
+cur=0
+for i in "${!wins[@]}"; do [[ ${wins[$i]} == *" true" ]] && cur=$i; done
+if [ "$dir" = prev ]; then t=$(( (cur - 1 + n) % n )); else t=$(( (cur + 1) % n )); fi
+i3-msg -q "[con_id=${wins[$t]%% *}] focus"

@@ -1,0 +1,46 @@
+#!/bin/bash
+# Win+Shift+w: pick a wallpaper from ~/Pictures/wallpapers (thumbnail grid).
+# Sets the desktop + lock screen via ~/.local/share/wallpaper/current.png
+# Pictures that aren't the screen's shape open a crop window first.
+dir="$HOME/Pictures/wallpapers"
+thumbs="$HOME/.cache/wallpaper-thumbs"
+out="$HOME/.local/share/wallpaper/current.png"
+mkdir -p "$thumbs" "$(dirname "$out")"
+
+mapfile -d '' files < <(find "$dir" -maxdepth 1 -type f \
+  \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) -print0 | sort -z -f)
+[ ${#files[@]} -eq 0 ] && { notify-send "Wallpaper" "No images in $dir"; exit 1; }
+
+# make missing thumbnails (cached by file name + modification time)
+for f in "${files[@]}"; do
+  t="$thumbs/$(printf '%s' "$f$(stat -c %Y "$f")" | md5sum | cut -c1-16).jpg"
+  [ -f "$t" ] || ffmpeg -nostdin -loglevel error -y -i "$f" \
+     -vf "scale=320:180:force_original_aspect_ratio=increase,crop=320:180" -frames:v 1 "$t"
+done
+
+i=$(for f in "${files[@]}"; do
+      t="$thumbs/$(printf '%s' "$f$(stat -c %Y "$f")" | md5sum | cut -c1-16).jpg"
+      name=$(basename "$f"); printf '%s\0icon\x1f%s\n' "${name%.*}" "$t"
+    done | rofi -dmenu -i -p "Wallpaper" -no-custom -format i -show-icons \
+      -theme "$HOME/.config/rofi/main.rasi" -theme-str '
+        window { width: 1120px; height: 800px; }
+        listview { columns: 4; lines: 3; spacing: 10px; }
+        element { orientation: vertical; padding: 8px; }
+        element-icon { size: 190px; }
+        element-text { horizontal-align: 0.5; }')
+[ -z "$i" ] && exit 0
+
+src="${files[$i]}"
+read -r sw sh < <(xrandr | awk '/ connected primary/ {split($4, a, /[x+]/); print a[1], a[2]; exit}')
+[ -z "$sw" ] && { sw=1920; sh=1080; }
+read -r iw ih < <(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=' ' "$src")
+
+# same shape as the screen (within 1%): use it as is; otherwise crop it yourself
+if [ -n "$iw" ] && [ $(( (iw * sh - ih * sw) * 100 / (ih * sw) )) -eq 0 ]; then
+  ffmpeg -nostdin -loglevel error -y -i "$src" -vf "scale=$sw:$sh" -frames:v 1 "$out.tmp.png" || exit 1
+else
+  "$HOME/.local/bin/avatar-crop" --wallpaper "$src" "$out.tmp.png" || exit 0   # cancelled
+fi
+mv "$out.tmp.png" "$out" && feh --no-fehbg --bg-fill "$out" \
+  && "$HOME/.local/bin/wallpaper-colors" "$out" >/dev/null \
+  && notify-send -i "$out" "Wallpaper" "$(basename "$src")"

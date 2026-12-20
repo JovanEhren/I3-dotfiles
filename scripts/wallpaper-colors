@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Pick accent colours from the current wallpaper for the zsh prompt.
+
+Writes ~/.local/share/wallpaper/colors.zsh with WP_C1..WP_C4 (#rrggbb),
+brightened so they stay readable on a dark terminal background.
+"""
+import colorsys
+import os
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+SRC = sys.argv[1] if len(sys.argv) > 1 else f"{HOME}/.local/share/wallpaper/current.png"
+OUT = f"{HOME}/.local/share/wallpaper/colors.zsh"
+W, H = 64, 36
+
+raw = subprocess.run(
+    ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", SRC,
+     "-vf", f"scale={W}:{H}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+    capture_output=True, check=True).stdout
+pixels = [tuple(raw[i:i + 3]) for i in range(0, len(raw) - 2, 3)]
+
+# bucket pixels by hue (24 buckets), weight by saturation * presence
+buckets = {}
+for r, g, b in pixels:
+    h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+    if s < 0.18 or l < 0.08 or l > 0.95:
+        continue  # skip greys, near-black, near-white
+    k = int(h * 24) % 24
+    w = s * (0.5 + min(l, 1 - l))
+    acc = buckets.setdefault(k, [0.0, 0.0, 0.0, 0.0, 0.0])
+    acc[0] += w
+    acc[1] += h * w
+    acc[2] += l * w
+    acc[3] += s * w
+    acc[4] += 1
+
+def readable(h, l, s):
+    l = min(max(l, 0.62), 0.78)   # bright enough for a dark background
+    s = min(max(s, 0.45), 0.85)
+    r, g, b = colorsys.hls_to_rgb(h, l, s)
+    return "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255))
+
+ranked = sorted(buckets.values(), key=lambda a: a[0], reverse=True)
+picked, hues = [], []
+for w, hw, lw, sw, _ in ranked:
+    h, l, s = hw / w, lw / w, sw / w
+    if any(min(abs(h - x), 1 - abs(h - x)) < 0.08 for x in hues):
+        continue  # keep the accents visibly different
+    hues.append(h)
+    picked.append(readable(h, l, s))
+    if len(picked) == 4:
+        break
+
+# fall back to the Keyitdev palette for grey / monochrome wallpapers
+fallback = ["#999f63", "#6c90a8", "#c87c3e", "#cb5760"]
+picked += fallback[len(picked):]
+
+# manual colour chosen in the System Color menu (~/.config/system-color: "auto" or "#rrggbb")
+MODE_FILE = f"{HOME}/.config/system-color"
+mode = open(MODE_FILE).read().strip() if os.path.exists(MODE_FILE) else "auto"
+grey = False
+if mode.startswith("#") and len(mode) == 7:
+    mh, ml, ms = colorsys.rgb_to_hls(*(int(mode[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+    if ms < 0.12:  # white / grey: neutral palette
+        grey = True
+        if ml >= 0.85:   # white
+            picked = ["#e6e6e6", "#bdbdbd", "#a8a8a8", "#d0d0d0"]
+        else:            # grey: keep its own brightness
+            g = lambda l: "#%02x%02x%02x" % ((round(max(0.35, min(0.92, l)) * 255),) * 3)
+            picked = [g(ml), g(ml + 0.12), g(ml - 0.08), g(ml + 0.06)]
+    else:
+        picked = [readable(mh, ml, ms), readable((mh + 0.5) % 1, ml, ms),
+                  readable((mh + 0.12) % 1, ml, ms), readable((mh - 0.12) % 1, ml, ms)]
+
+# derived colours, all from the main accent's hue
+def hexrgb(c): return tuple(int(c[i:i + 2], 16) / 255 for i in (1, 3, 5))
+def hls_hex(h, l, s):
+    r, g, b = colorsys.hls_to_rgb(h, l, s)
+    return "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255))
+h1 = colorsys.rgb_to_hls(*hexrgb(picked[0]))[0]
+text = hls_hex(h1, (0.90 if ml >= 0.85 else 0.80) if grey else 0.90, 0.0 if grey else 0.35)  # soft text, tinted by the wallpaper
+dim = hls_hex(h1, 0.62, 0.0 if grey else 0.18)      # muted labels
+sel = hls_hex(h1, 0.38, 0.0 if grey else 0.45)      # selection background
+c1, c2, c3, c4 = picked[:4]
+
+def write(path, body):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        f.write(body)
+    os.replace(path + ".tmp", path)
+
+# zsh prompt
+write(OUT, "".join(f"WP_C{i}='{c}'\n" for i, c in enumerate(picked[:4], 1))
+      + f"WP_TEXT='{text}'\nWP_DIM='{dim}'\n")
+# polybar
+write(f"{HOME}/.config/polybar/wallcolors.ini",
+      f"[wp]\nc1 = {c1}\nc2 = {c2}\nc3 = {c3}\nc4 = {c4}\ntext = {text}\ndim = {dim}\n")
+# kitty: text, cursor, selection, blue/magenta/cyan (ls folders etc.); red/green/yellow stay semantic
+write(f"{HOME}/.config/kitty/wallcolors.conf",
+      f"foreground {text}\ncursor {c1}\nselection_background {sel}\nselection_foreground {text}\n"
+      f"url_color {c2}\nactive_border_color {c1}\ncolor4 {c1}\ncolor12 {c1}\ncolor5 {c4}\ncolor13 {c4}\n"
+      f"color6 {c2}\ncolor14 {c2}\n")
+
+# KDE apps (Dolphin, Gwenview, Ark): text, links, focus and selection colours
+# btop: same accent colours as the terminal (background stays the terminal's)
+dark = hls_hex(h1, 0.30, 0.0 if grey else 0.35)      # low end of graphs
+write(f"{HOME}/.config/btop/themes/wallpaper.theme", "".join(f'theme[{k}]="{v}"\n' for k, v in {
+    "main_bg": "", "main_fg": text, "title": text, "hi_fg": c1, "selected_bg": sel, "selected_fg": text,
+    "inactive_fg": "#504d62", "graph_text": dim, "meter_bg": "#2a2838", "proc_misc": c1,
+    "cpu_box": dim, "mem_box": dim, "net_box": dim, "proc_box": dim, "div_line": "#3a3848",
+    "temp_start": c1, "temp_mid": "#e5c07b", "temp_end": "#eb6f92",
+    "cpu_start": dark, "cpu_mid": c1, "cpu_end": text,
+    "free_start": dark, "free_mid": c1, "free_end": c1,
+    "cached_start": dark, "cached_mid": c2, "cached_end": c2,
+    "available_start": dark, "available_mid": c3, "available_end": c3,
+    "used_start": dark, "used_mid": c4, "used_end": c4,
+    "download_start": dark, "download_mid": c1, "download_end": text,
+    "upload_start": dark, "upload_mid": c4, "upload_end": text,
+    "process_start": c1, "process_mid": c2, "process_end": c4,
+}.items()))
+
+def rgb255(c): return ",".join(str(round(v * 255)) for v in hexrgb(c))
+def kde_patch(path):
+    if not os.path.exists(path):
+        return
+    out, group = [], ""
+    for line in open(path).read().splitlines():
+        if line.startswith("["):
+            group = line
+        elif "=" in line and group.startswith("[Colors:"):
+            k = line.split("=", 1)[0]
+            if group == "[Colors:Selection]" and k in ("BackgroundNormal", "DecorationFocus", "DecorationHover"):
+                line = f"{k}={rgb255(sel)}"
+            elif group != "[Colors:Selection]":
+                if k == "ForegroundNormal": line = f"{k}={rgb255(text)}"
+                elif k in ("ForegroundLink", "DecorationFocus", "DecorationHover"): line = f"{k}={rgb255(c1)}"
+                elif k == "ForegroundInactive": line = f"{k}={rgb255(dim)}"
+        out.append(line)
+    write(path, "\n".join(out) + "\n")
+kde_patch(f"{HOME}/.local/share/color-schemes/KeyitdevDark.colors")
+kde_patch(f"{HOME}/.config/kdeglobals")
+
+# qt6ct palette (Qt apps): text / highlight / link roles
+qp = f"{HOME}/.config/qt6ct/colors/KeyitdevDark.conf"
+if os.path.exists(qp):
+    lines = open(qp).read().splitlines()
+    for n, line in enumerate(lines):
+        if line.startswith(("active_colors=", "inactive_colors=")):
+            k, v = line.split("=", 1); cols = [x.strip() for x in v.split(",")]
+            a = lambda c: "#ff" + c[1:]
+            for idx in (0, 6, 8, 19): cols[idx] = a(text)          # WindowText Text ButtonText ToolTipText
+            cols[12] = a(sel); cols[13] = a(text); cols[14] = a(c1)  # Highlight HighlightedText Link
+            cols[20] = a(dim)                                        # PlaceholderText
+            lines[n] = k + "=" + ", ".join(cols)
+    write(qp, "\n".join(lines) + "\n")
+
+# reload what's running
+subprocess.run("pkill -USR1 -x kitty; polybar-msg cmd restart; "
+               "dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0",
+               shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+print(" ".join(picked[:4]), text)

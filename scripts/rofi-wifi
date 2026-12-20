@@ -1,0 +1,59 @@
+#!/bin/bash
+# Wi-Fi menu (click the Wi-Fi item on the bar).
+# Pick a network to connect; asks for a password only for new secured networks.
+THEME="$HOME/.config/rofi/main_without_icons.rasi"
+menu() { # $1 prompt, $2 rows
+  local n=$2; [ "$n" -gt 12 ] && n=12; [ "$n" -lt 1 ] && n=1
+  rofi -dmenu -i -p "$1" -no-custom -theme "$THEME" \
+    -theme-str "window { width: 34%; height: $((70 + n * 48))px; } listview { lines: $n; }"
+}
+
+state=$(nmcli -t radio wifi)
+if [ "$state" != "enabled" ]; then
+  c=$(printf '%s\n' "󰖩  Turn Wi-Fi on" | menu "󰖪  Wi-Fi is off" 1)
+  [ -n "$c" ] && nmcli radio wifi on && notify-send -t 2000 "Wi-Fi" "Turned on"
+  exit 0
+fi
+
+nmcli dev wifi rescan >/dev/null 2>&1 &   # refresh list in background for next time
+# SIGNAL:SECURITY:IN-USE:SSID  (SSID last so ':' inside it is safe), strongest first, unique SSIDs
+nets=$(nmcli -t -f SIGNAL,SECURITY,IN-USE,SSID dev wifi list --rescan no 2>/dev/null |
+  sed 's/\\:/\x01/g' | awk -F: '$4!="" && !seen[$4]++ {print}' | sort -t: -k3,3r -k1,1nr)
+
+rows=()
+while IFS=: read -r sig sec use ssid; do
+  ssid=${ssid//$'\x01'/:}
+  lock=""; [ -n "$sec" ] && [ "$sec" != "--" ] && lock="󰌾"
+  mark="  "; [ "$use" = "*" ] && mark="✓ "
+  rows+=("$(printf '%s%-30s %3s%%  %s' "$mark" "$ssid" "$sig" "$lock")")
+done <<< "$nets"
+rows+=("󰖪  Turn Wi-Fi off" "  Network settings…")
+
+choice=$(printf '%s\n' "${rows[@]}" | menu "󰖩  Wi-Fi" "${#rows[@]}")
+[ -z "$choice" ] && exit 0
+case $choice in
+  *"Turn Wi-Fi off"*)    nmcli radio wifi off; notify-send -t 2000 "Wi-Fi" "Turned off"; exit 0 ;;
+  *"Network settings"*)  exec nm-connection-editor ;;
+esac
+
+# recover the SSID from the chosen row
+ssid=$(sed -E 's/^(✓ |  )//; s/ +[0-9]+%.*$//' <<< "$choice")
+[[ $choice == "✓ "* ]] && { notify-send -t 2000 "Wi-Fi" "Already connected to $ssid"; exit 0; }
+
+if nmcli -t -f NAME con show | grep -qxF -- "$ssid"; then
+  out=$(nmcli con up id "$ssid" 2>&1)
+elif [[ $choice == *"󰌾"* ]]; then
+  pw=$(rofi -dmenu -password -p "󰌾  Password for $ssid" -theme "$THEME" \
+        -theme-str 'window { width: 34%; height: 70px; } listview { lines: 0; }' < /dev/null)
+  [ -z "$pw" ] && exit 0
+  out=$(nmcli dev wifi connect "$ssid" password "$pw" 2>&1)
+else
+  out=$(nmcli dev wifi connect "$ssid" 2>&1)
+fi
+if [ $? -eq 0 ]; then
+  notify-send -t 3000 "Wi-Fi" "Connected to $ssid"
+else
+  notify-send -u critical "Wi-Fi" "Could not connect to $ssid\n${out##*Error: }"
+  # forget a new network that failed (e.g. wrong password) so it asks again next time
+  [ -n "$pw" ] && nmcli con delete id "$ssid" >/dev/null 2>&1
+fi

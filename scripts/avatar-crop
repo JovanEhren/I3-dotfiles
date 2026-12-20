@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Crop a picture into a round profile picture (saved as ~/.face, used by the lock screen).
+
+usage: avatar-crop [image]     (no image: a file chooser opens)
+       avatar-crop --apply image   (use it as-is, no crop window)
+       avatar-crop --wallpaper image out.png   (screen-shaped crop for the wallpaper;
+                                                exit 0 = saved, 1 = cancelled)
+Drag the square to move it, mouse wheel or the slider to resize, Save to apply.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import math
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf  # noqa: E402
+
+HOME = os.path.expanduser("~")
+AVATARS = os.path.join(HOME, "Pictures", "avatars")
+OUT = os.path.join(HOME, ".face")
+MAX_W, MAX_H, PREVIEW = 860, 620, 170
+
+
+def choose_file():
+    dlg = Gtk.FileChooserDialog(title="Choose a profile picture", action=Gtk.FileChooserAction.OPEN)
+    dlg.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Open", Gtk.ResponseType.OK)
+    dlg.set_current_folder(os.path.join(HOME, "Pictures"))
+    flt = Gtk.FileFilter()
+    flt.set_name("Images")
+    flt.add_pixbuf_formats()
+    dlg.add_filter(flt)
+    # preview of the highlighted picture on the right
+    dlg.set_default_size(1150, 720)
+    img = Gtk.Image()
+    img.set_size_request(320, -1)
+    dlg.set_preview_widget(img)
+    dlg.set_use_preview_label(False)
+
+    def update_preview(d):
+        f = d.get_preview_filename()
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(f, 300, 300, True).apply_embedded_orientation()
+            img.set_from_pixbuf(pb)
+            d.set_preview_widget_active(True)
+        except Exception:
+            d.set_preview_widget_active(False)
+    dlg.connect("update-preview", update_preview)
+    path = dlg.get_filename() if dlg.run() == Gtk.ResponseType.OK else None
+    dlg.destroy()
+    return path
+
+
+class Cropper(Gtk.Window):
+    def __init__(self, path, wall_out=None):
+        self.wall_out = wall_out                       # set = wallpaper mode (screen-shaped box)
+        super().__init__(title="Crop wallpaper" if wall_out else "Crop profile picture")
+        if wall_out:
+            d = Gdk.Display.get_default()
+            mon = d.get_primary_monitor() or d.get_monitor(0)
+            g, sf = mon.get_geometry(), mon.get_scale_factor()
+            self.out_w, self.out_h = g.width * sf, g.height * sf
+            self.aspect = self.out_w / self.out_h
+            self.pw, self.ph = 256, round(256 / self.aspect)
+        else:
+            self.out_w = self.out_h = 512
+            self.aspect = 1.0
+            self.pw = self.ph = PREVIEW
+        self.round = not wall_out
+        self.path = path
+        self.src = GdkPixbuf.Pixbuf.new_from_file(path).apply_embedded_orientation()
+        iw, ih = self.src.get_width(), self.src.get_height()
+        self.scale = min(MAX_W / iw, MAX_H / ih, 1.0)
+        self.view = self.src.scale_simple(max(1, int(iw * self.scale)), max(1, int(ih * self.scale)),
+                                          GdkPixbuf.InterpType.BILINEAR)
+        vw, vh = self.view.get_width(), self.view.get_height()
+        self.vw, self.vh = vw, vh
+        self.maxsize = min(vw, vh * self.aspect)            # crop box width, in view pixels
+        self.size = self.maxsize if wall_out else self.maxsize * 0.8
+        self.x, self.y = (vw - self.size) / 2, (vh - self.h) / 2
+        self.drag = None
+
+        self.area = Gtk.DrawingArea()
+        self.area.set_size_request(vw, vh)
+        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                             Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK)
+        self.area.connect("draw", self.on_draw)
+        self.area.connect("button-press-event", self.on_press)
+        self.area.connect("button-release-event", lambda *a: setattr(self, "drag", None))
+        self.area.connect("motion-notify-event", self.on_motion)
+        self.area.connect("scroll-event", self.on_scroll)
+
+        self.preview = Gtk.DrawingArea()
+        self.preview.set_size_request(self.pw, self.ph)
+        self.preview.connect("draw", self.on_preview)
+
+        self.slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 40, max(41, self.maxsize), 1)
+        self.slider.set_value(self.size)
+        self.slider.set_draw_value(False)
+        self.slider.connect("value-changed", lambda s: self.resize_to(s.get_value()))
+
+        save = Gtk.Button(label="Set wallpaper" if wall_out else "Save")
+        save.get_style_context().add_class("suggested-action")
+        save.connect("clicked", self.on_save)
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda *a: self.destroy())
+
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        side.set_border_width(14)
+        title = Gtk.Label()
+        title.set_markup("<b>Preview</b>")
+        side.pack_start(title, False, False, 0)
+        side.pack_start(self.preview, False, False, 0)
+        side.pack_start(Gtk.Label(label="Size"), False, False, 6)
+        side.pack_start(self.slider, False, False, 0)
+        hint = Gtk.Label(label="Drag the box to move it.\nMouse wheel or slider to resize.")
+        hint.set_justify(Gtk.Justification.CENTER)
+        hint.get_style_context().add_class("dim-label")
+        side.pack_start(hint, False, False, 6)
+        side.pack_end(cancel, False, False, 0)
+        side.pack_end(save, False, False, 0)
+        if not wall_out:
+            other = Gtk.Button(label="Other picture…")
+            other.connect("clicked", self.on_other)
+            side.pack_end(other, False, False, 0)
+
+        box = Gtk.Box(spacing=0)
+        frame = Gtk.Box()
+        frame.set_border_width(14)
+        frame.pack_start(self.area, False, False, 0)
+        box.pack_start(frame, False, False, 0)
+        box.pack_start(side, False, False, 0)
+        self.add(box)
+        self.connect("key-press-event", self.on_key)
+
+    @property
+    def h(self):                                       # crop box height, in view pixels
+        return self.size / self.aspect
+
+    # --- geometry helpers ---
+    def clamp(self):
+        self.size = max(40, min(self.size, self.maxsize))
+        self.x = max(0, min(self.x, self.vw - self.size))
+        self.y = max(0, min(self.y, self.vh - self.h))
+
+    def resize_to(self, s):
+        cx, cy = self.x + self.size / 2, self.y + self.h / 2
+        self.size = s
+        self.x, self.y = cx - s / 2, cy - self.h / 2
+        self.clamp()
+        self.redraw(sync_slider=False)
+
+    def redraw(self, sync_slider=True):
+        if sync_slider and abs(self.slider.get_value() - self.size) > 0.5:
+            self.slider.set_value(self.size)
+        self.area.queue_draw()
+        self.preview.queue_draw()
+
+    # --- events ---
+    def on_press(self, w, e):
+        if e.button == 1:
+            inside = self.x <= e.x <= self.x + self.size and self.y <= e.y <= self.y + self.h
+            if not inside:  # click outside: jump the box there
+                self.x, self.y = e.x - self.size / 2, e.y - self.h / 2
+                self.clamp()
+                self.redraw()
+            self.drag = (e.x - self.x, e.y - self.y)
+
+    def on_motion(self, w, e):
+        if self.drag:
+            self.x, self.y = e.x - self.drag[0], e.y - self.drag[1]
+            self.clamp()
+            self.redraw()
+
+    def on_scroll(self, w, e):
+        step = 0.06 * self.size
+        if e.direction == Gdk.ScrollDirection.UP:
+            self.resize_to(self.size + step)
+        elif e.direction == Gdk.ScrollDirection.DOWN:
+            self.resize_to(self.size - step)
+        elif e.direction == Gdk.ScrollDirection.SMOOTH:
+            self.resize_to(self.size - e.delta_y * step)
+        self.redraw()
+
+    def on_key(self, w, e):
+        if e.keyval == Gdk.KEY_Escape:
+            self.destroy()
+        elif e.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self.on_save()
+
+    # --- drawing ---
+    def shape(self, cr):
+        if self.round:
+            r = self.size / 2
+            cr.arc(self.x + r, self.y + r, r, 0, 2 * math.pi)
+        else:
+            cr.rectangle(self.x, self.y, self.size, self.h)
+
+    def on_draw(self, w, cr):
+        Gdk.cairo_set_source_pixbuf(cr, self.view, 0, 0)
+        cr.paint()
+        # dim everything outside the crop
+        cr.set_fill_rule(1)  # even-odd
+        cr.rectangle(0, 0, self.vw, self.vh)
+        self.shape(cr)
+        cr.set_source_rgba(0, 0, 0, 0.6)
+        cr.fill()
+        if self.round:  # square guide around the circle
+            cr.set_line_width(1.5)
+            cr.set_source_rgba(1, 1, 1, 0.5)
+            cr.rectangle(self.x, self.y, self.size, self.h)
+            cr.stroke()
+        else:           # rule-of-thirds guides
+            cr.set_line_width(1)
+            cr.set_source_rgba(1, 1, 1, 0.25)
+            for k in (1, 2):
+                cr.move_to(self.x + self.size * k / 3, self.y); cr.rel_line_to(0, self.h)
+                cr.move_to(self.x, self.y + self.h * k / 3); cr.rel_line_to(self.size, 0)
+            cr.stroke()
+        cr.set_line_width(2)
+        cr.set_source_rgba(1, 1, 1, 0.95)
+        self.shape(cr)
+        cr.stroke()
+
+    def crop_pixbuf(self, ow, oh):
+        s = self.scale
+        iw, ih = self.src.get_width(), self.src.get_height()
+        w = min(int(self.size / s), iw)
+        h = min(int(w / self.aspect), ih)
+        x = max(0, min(int(self.x / s), iw - w))
+        y = max(0, min(int(self.y / s), ih - h))
+        sub = self.src.new_subpixbuf(x, y, w, h)
+        return sub.scale_simple(ow, oh, GdkPixbuf.InterpType.HYPER)
+
+    def on_preview(self, w, cr):
+        pb = self.crop_pixbuf(self.pw, self.ph)
+        if self.round:
+            cr.arc(self.pw / 2, self.ph / 2, self.pw / 2, 0, 2 * math.pi)
+            cr.clip()
+        Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
+        cr.paint()
+
+    # --- actions ---
+    def on_other(self, *a):
+        p = choose_file()
+        if p:
+            open_cropper(p)
+            self.destroy()
+
+    def on_save(self, *a):
+        global saved
+        if self.wall_out:
+            self.crop_pixbuf(self.out_w, self.out_h).savev(self.wall_out + ".tmp", "png", [], [])
+            os.replace(self.wall_out + ".tmp", self.wall_out)
+            saved = True
+            self.destroy()
+            return
+        # the cropped picture goes into the avatars grid (picking it there later applies it without cropping)
+        os.makedirs(AVATARS, exist_ok=True)
+        stem = os.path.splitext(os.path.basename(self.path))[0]
+        dst = os.path.join(AVATARS, stem + ".png")
+        n = 2
+        while os.path.exists(dst) and os.path.abspath(dst) != os.path.abspath(self.path):
+            dst = os.path.join(AVATARS, f"{stem}-{n}.png"); n += 1
+        self.crop_pixbuf(512, 512).savev(dst + ".tmp", "png", [], [])
+        os.replace(dst + ".tmp", dst)
+        if os.path.dirname(os.path.abspath(self.path)) == AVATARS and os.path.abspath(self.path) != dst:
+            os.remove(self.path)          # an uncropped picture in the grid is replaced by its crop
+        apply(dst)
+        saved = True
+        self.destroy()
+
+
+def apply(path):
+    """Use a picture as the profile picture as-is (centre square if it isn't square)."""
+    pb = GdkPixbuf.Pixbuf.new_from_file(path).apply_embedded_orientation()
+    w, h = pb.get_width(), pb.get_height()
+    side = min(w, h)
+    pb = pb.new_subpixbuf((w - side) // 2, (h - side) // 2, side, side)
+    pb.scale_simple(512, 512, GdkPixbuf.InterpType.HYPER).savev(OUT + ".tmp.png", "png", [], [])
+    os.replace(OUT + ".tmp.png", OUT)
+    link = os.path.join(HOME, ".face.icon")
+    if not os.path.islink(link):
+        try:
+            os.remove(link)
+        except FileNotFoundError:
+            pass
+        os.symlink(".face", link)
+
+
+windows = []
+saved = False
+
+
+def open_cropper(path, wall_out=None):
+    try:
+        win = Cropper(path, wall_out)
+    except Exception as e:  # unreadable image
+        subprocess.Popen(["notify-send", "-u", "critical", "Profile picture", f"Can't open {os.path.basename(path)}: {e}"])
+        if not windows:
+            Gtk.main_quit()
+        return
+    windows.append(win)
+    win.connect("destroy", lambda w: (windows.remove(w), (not windows) and Gtk.main_quit()))
+    win.show_all()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 3 and sys.argv[1] == "--wallpaper":
+        open_cropper(sys.argv[2], sys.argv[3])
+        if windows:
+            Gtk.main()
+        sys.exit(0 if saved else 1)
+    if len(sys.argv) > 2 and sys.argv[1] == "--apply":    # from the grid: no cropping
+        apply(sys.argv[2])
+        sys.exit(0)
+    path = sys.argv[1] if len(sys.argv) > 1 else choose_file()
+    if not path:
+        sys.exit(0)
+    open_cropper(path)
+    if windows:
+        Gtk.main()

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Start dunst only once picom is actually compositing (owns _NET_WM_CM_S0): dunst checks for a
+# compositor when it starts, and without one its rounded notifications get a black square behind them.
+composited() {
+  python3 -c 'from Xlib import display; d=display.Display(); import sys; sys.exit(0 if d.get_selection_owner(d.intern_atom("_NET_WM_CM_S0")) else 1)' 2>/dev/null
+}
+for i in $(seq 100); do composited && break; sleep 0.1; done
+sleep 0.3
+start() { cut -d' ' -f22 "/proc/$1/stat" 2>/dev/null; }   # process start time (clock ticks since boot)
+d=$(pgrep -x dunst | head -1); p=$(pgrep -x picom | head -1)
+# already running and started after picom: leave it alone (keeps notifications on i3 reload)
+if [ -n "$d" ] && [ -n "$p" ] && [ "$(start "$d")" -gt "$(start "$p")" ]; then exit 0; fi
+pkill -x dunst
+exec dunst

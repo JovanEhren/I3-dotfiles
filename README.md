@@ -25,7 +25,7 @@ i3-config/
 ## Install
 
 ```sh
-git clone https://github.com/JovanEhren/dotfiles.git ~/i3-config
+git clone https://github.com/JovanEhren/I3-dotfiles.git ~/i3-config
 cd ~/i3-config
 ./install.sh -n     # dry run: shows what it would do
 ./install.sh
@@ -119,17 +119,3 @@ sudo apt install i3 polybar picom rofi dunst kitty feh xss-lock dex brightnessct
   ffmpeg imagemagick bc upower btop fastfetch qt6ct \
   python3-pil python3-xlib python3-gi gir1.2-gtk-3.0
 ```
-
-**Not in the repo** (get them separately):
-
-- **Fonts:** JetBrainsMono, Iosevka and RobotoMono Nerd Fonts, plus Feather, in `~/.local/share/fonts` ([nerdfonts.com](https://www.nerdfonts.com/font-downloads)). They're 1.5 GB, too big for git.
-- **[i3lock-color](https://github.com/Raymo111/i3lock-color)** at `~/.local/bin/i3lock-color` for the lock screen. Without it, `lock` falls back to plain i3lock.
-
-## Hardware-specific bits
-
-Change these for another machine:
-
-
-- **Monitor names** `eDP` and `HDMI-A-0` in the `Win+N` / `Win+M` bindings (find yours with `xrandr`)
-- **ASUS fan and battery scripts** (`asus_fan_listener`, `asus_fan_toggle`, `battery_listener`)
-- **The battery path** used by `ac-nosleep` (`/sys/class/power_supply/ACAD`)
